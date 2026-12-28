@@ -1,0 +1,9 @@
+{
+  "pages": [
+    "pages/booking/booking"
+  ],
+  "window": {
+    "navigationBarTitleText": "社区自习室",
+    "navigationBarBackgroundColor": "#ffffff"
+  }
+}

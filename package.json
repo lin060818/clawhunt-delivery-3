@@ -1,0 +1,12 @@
+{
+  "name": "wechat-miniprogram-study-room-booking-bugfix-task",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "verify:initial": "node verifier/verify.js workspace",
+    "verify:solution": "node verifier/verify.js solution/workspace"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

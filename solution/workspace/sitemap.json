@@ -1,0 +1,9 @@
+{
+  "desc": "study room booking",
+  "rules": [
+    {
+      "action": "allow",
+      "page": "*"
+    }
+  ]
+}

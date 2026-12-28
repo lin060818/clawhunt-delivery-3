@@ -1,0 +1,14 @@
+<view class="page">
+  <view class="title">社区自习室座位预约</view>
+  <view wx:for="{{seats}}" wx:key="id" class="seat">{{item.id}} · {{item.zone}} · {{item.hourlyRateCents}} 分/小时</view>
+  <input placeholder="座位号" data-field="seatId" bindinput="onFormInput" value="{{form.seatId}}" />
+  <input placeholder="开始时间戳" type="number" data-field="start" bindinput="onFormInput" value="{{form.start}}" />
+  <input placeholder="结束时间戳" type="number" data-field="end" bindinput="onFormInput" value="{{form.end}}" />
+  <button bindtap="onReserve" loading="{{submitting}}">预约</button>
+  <view wx:if="{{message}}">{{message}}</view>
+  <view wx:for="{{bookings}}" wx:key="id" class="booking">
+    <text>{{item.id}} {{item.seatId}} {{item.status}} {{item.priceCents}}分</text>
+    <button data-id="{{item.id}}" bindtap="onCancel">取消</button>
+    <button data-id="{{item.id}}" bindtap="onCheckIn">签到</button>
+  </view>
+</view>

@@ -1,0 +1,109 @@
+Environment: v24.22.1, no dependencies, 2026-12-28T09:22:51Z
+
+$ node verifier/verify.js workspace
+FAIL adjacent slots do not overlap (half-open): adjacent expected false, got true
+PASS back-to-back bookings on one seat both succeed
+FAIL overlapping seat booking is rejected atomically: expected error SEAT_TAKEN, but nothing was thrown
+FAIL same user cannot hold overlapping bookings on different seats: expected error USER_OVERLAP, but nothing was thrown
+PASS same user adjacent bookings on different seats are fine
+FAIL slot in the past is rejected: expected error SLOT_IN_PAST, but nothing was thrown
+FAIL slot more than 7 days ahead is rejected: expected error SLOT_TOO_FAR, but nothing was thrown
+FAIL slot longer than 4 hours is rejected: expected error SLOT_TOO_LONG, but nothing was thrown
+FAIL non-aligned slot is rejected: expected error INVALID_SLOT, but nothing was thrown
+PASS end not after start is rejected
+FAIL unknown seat and blank user are rejected: expected error INVALID_USER, but nothing was thrown
+FAIL missing clientRequestId is rejected: expected error MISSING_REQUEST_ID, but nothing was thrown
+FAIL price prorates per half hour, rounding half up: half hour expected 401, got 0
+FAIL member price is 20% off, rounding half up: member half hour expected 321, got 0
+FAIL booking price matches schedule price: value expected 321, got 0
+FAIL idempotent retry returns original booking, no duplicate: same id expected bk-1, got bk-2
+PASS cancel >=24h ahead refunds in full and frees the seat
+FAIL cancel 4-24h ahead refunds half, rounding half up: value expected 401, got 0
+FAIL cancel under 4h ahead refunds nothing: value expected 0, got 600
+FAIL only the owner can cancel; failed cancel changes nothing: expected error NOT_OWNER, but nothing was thrown
+PASS double cancel is idempotent and refunds once
+FAIL cancel at or after start is refused: expected error TOO_LATE_TO_CANCEL, but nothing was thrown
+FAIL check-in window is start-15min to start+30min inclusive: expected error TOO_EARLY, but nothing was thrown
+FAIL late check-in marks no-show and frees later overlap: expected error CHECKIN_CLOSED, but nothing was thrown
+FAIL cancelled booking cannot check in; stranger cannot check in: expected error NOT_OWNER, but nothing was thrown
+FAIL waitlist requires a taken seat and dedupes entries: expected error SEAT_AVAILABLE, but nothing was thrown
+FAIL cancellation promotes first compatible waitlist entry: expected a promoted booking
+FAIL listBookings filters by user, sorts, and returns copies: sorted by start expected 1799056800000, got 1799071200000
+FAIL page wiring: handlers exist and double tap makes one booking: double tap booking count expected 1, got 2
+PASS app.json lists the booking page and files exist
+PASS performance sanity: 2000 availability checks stay fast
+
+7 passed, 24 failed (31 checks)
+exit=1
+
+$ node verifier/verify.js solution/workspace
+PASS adjacent slots do not overlap (half-open)
+PASS back-to-back bookings on one seat both succeed
+PASS overlapping seat booking is rejected atomically
+PASS same user cannot hold overlapping bookings on different seats
+PASS same user adjacent bookings on different seats are fine
+PASS slot in the past is rejected
+PASS slot more than 7 days ahead is rejected
+PASS slot longer than 4 hours is rejected
+PASS non-aligned slot is rejected
+PASS end not after start is rejected
+PASS unknown seat and blank user are rejected
+PASS missing clientRequestId is rejected
+PASS price prorates per half hour, rounding half up
+PASS member price is 20% off, rounding half up
+PASS booking price matches schedule price
+PASS idempotent retry returns original booking, no duplicate
+PASS cancel >=24h ahead refunds in full and frees the seat
+PASS cancel 4-24h ahead refunds half, rounding half up
+PASS cancel under 4h ahead refunds nothing
+PASS only the owner can cancel; failed cancel changes nothing
+PASS double cancel is idempotent and refunds once
+PASS cancel at or after start is refused
+PASS check-in window is start-15min to start+30min inclusive
+PASS late check-in marks no-show and frees later overlap
+PASS cancelled booking cannot check in; stranger cannot check in
+PASS waitlist requires a taken seat and dedupes entries
+PASS cancellation promotes first compatible waitlist entry
+PASS listBookings filters by user, sorts, and returns copies
+PASS page wiring: handlers exist and double tap makes one booking
+PASS app.json lists the booking page and files exist
+PASS performance sanity: 2000 availability checks stay fast
+
+31 passed, 0 failed (31 checks)
+exit=0
+
+$ node verifier/verify.js verification/alt-workspace
+PASS adjacent slots do not overlap (half-open)
+PASS back-to-back bookings on one seat both succeed
+PASS overlapping seat booking is rejected atomically
+PASS same user cannot hold overlapping bookings on different seats
+PASS same user adjacent bookings on different seats are fine
+PASS slot in the past is rejected
+PASS slot more than 7 days ahead is rejected
+PASS slot longer than 4 hours is rejected
+PASS non-aligned slot is rejected
+PASS end not after start is rejected
+PASS unknown seat and blank user are rejected
+PASS missing clientRequestId is rejected
+PASS price prorates per half hour, rounding half up
+PASS member price is 20% off, rounding half up
+PASS booking price matches schedule price
+PASS idempotent retry returns original booking, no duplicate
+PASS cancel >=24h ahead refunds in full and frees the seat
+PASS cancel 4-24h ahead refunds half, rounding half up
+PASS cancel under 4h ahead refunds nothing
+PASS only the owner can cancel; failed cancel changes nothing
+PASS double cancel is idempotent and refunds once
+PASS cancel at or after start is refused
+PASS check-in window is start-15min to start+30min inclusive
+PASS late check-in marks no-show and frees later overlap
+PASS cancelled booking cannot check in; stranger cannot check in
+PASS waitlist requires a taken seat and dedupes entries
+PASS cancellation promotes first compatible waitlist entry
+PASS listBookings filters by user, sorts, and returns copies
+PASS page wiring: handlers exist and double tap makes one booking
+PASS app.json lists the booking page and files exist
+PASS performance sanity: 2000 availability checks stay fast
+
+31 passed, 0 failed (31 checks)
+exit=0
