@@ -1,6 +1,1 @@
-{
-  "compileType": "miniprogram",
-  "libVersion": "3.0.0",
-  "appid": "touristappid",
-  "projectname": "study-room-booking-bugfix"
-}
+{"appid":"touristappid","projectname":"feed-perf-task","compileType":"miniprogram"}

@@ -1,1 +1,1 @@
-App({ globalData: { userId: 'demo-user' } });
+App({ onLaunch() {} });

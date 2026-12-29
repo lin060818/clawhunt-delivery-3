@@ -1,9 +1,1 @@
-{
-  "desc": "study room booking",
-  "rules": [
-    {
-      "action": "allow",
-      "page": "*"
-    }
-  ]
-}
+{"desc":"fictional demo","rules":[{"action":"allow","page":"*"}]}

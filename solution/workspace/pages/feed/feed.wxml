@@ -1,0 +1,10 @@
+<view class="page">
+  <input class="search" placeholder="Search" bindinput="onSearchInput" />
+  <view class="total">{{total}} items</view>
+  <view wx:for="{{list}}" wx:key="id" class="row">
+    <image class="cover" src="{{item.cover}}" lazy-load="true" />
+    <text class="title">{{item.title}}</text>
+    <text class="meta">{{item.category}} · score {{item.score}}</text>
+    <button data-id="{{item.id}}" bindtap="onToggleLike">{{item.liked ? '♥' : '♡'}} {{item.likes}}</button>
+  </view>
+</view>

@@ -1,259 +1,146 @@
+// Behavioural verifier: node verifier/verify.js <workspace-dir>
 'use strict';
-/* Dependency-free behavioural verifier. Usage: node verifier/verify.js <workspaceDir> */
-const fs = require('fs');
 const path = require('path');
-
-const root = path.resolve(process.argv[2] || 'workspace');
-const schedule = require(path.join(root, 'utils/schedule.js'));
-const booking = require(path.join(root, 'utils/booking.js'));
-const seats = require(path.join(root, 'data/seats.js'));
-
-const HOUR = 3600 * 1000;
-const MIN = 60 * 1000;
-// Fixed, half-hour-aligned base time so runs are deterministic.
-const NOW = Date.UTC(2027, 0, 4, 0, 0, 0);
-const T = (h, m = 0) => NOW + h * HOUR + m * MIN;
-
-let passed = 0;
-let failed = 0;
-function check(name, fn) {
-  try {
-    fn();
-    passed++;
-    console.log(`PASS ${name}`);
-  } catch (err) {
-    failed++;
-    console.log(`FAIL ${name}: ${err.message}`);
-  }
+const ws = path.resolve(process.argv[2] || 'workspace');
+const feed = require(path.join(ws, 'utils/feed.js'));
+const catalog = require(path.join(ws, 'data/catalog.js'));
+let pass = 0, fail = 0;
+function check(name, cond, extra) {
+  if (cond) { pass++; console.log('PASS ' + name); }
+  else { fail++; console.log('FAIL ' + name + (extra ? ' :: ' + extra : '')); }
 }
-function eq(actual, expected, what) {
-  if (actual !== expected) throw new Error(`${what || 'value'} expected ${expected}, got ${actual}`);
+function eq(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+// Independent brute-force oracle
+function oracle(items, o) {
+  o = o || {}; const now = o.now, q = (o.query || '').trim().toLowerCase();
+  const cat = o.category || 'all', sort = o.sort || 'hot';
+  const best = {};
+  for (const it of items) { const c = best[it.id];
+    if (!c || it.updatedAt > c.updatedAt || (it.updatedAt === c.updatedAt && it.likes > c.likes)) best[it.id] = it; }
+  let rows = Object.values(best).filter(it => (cat === 'all' || it.category === cat) &&
+    (!q || (it.title + ' ' + (it.tags || []).join(' ')).toLowerCase().includes(q)));
+  const score = it => { const age = (now - it.updatedAt) / 3600000;
+    return Math.round((it.likes * 2 + it.comments * 5 + (age < 0 ? 100 : Math.max(0, 100 - age))) * 100) / 100; };
+  rows.sort((a, b) => sort === 'new' ? b.updatedAt - a.updatedAt || a.id - b.id
+    : sort === 'likes' ? b.likes - a.likes || b.updatedAt - a.updatedAt || a.id - b.id
+    : score(b) - score(a) || b.updatedAt - a.updatedAt || a.id - b.id);
+  return rows.map(it => ({ id: it.id, title: it.title, category: it.category, score: score(it),
+    likes: it.likes, comments: it.comments, updatedAt: it.updatedAt, cover: it.cover, liked: !!it.liked }));
 }
-function throwsCode(fn, code) {
-  try {
-    fn();
-  } catch (err) {
-    if (err.message === code) return;
-    throw new Error(`expected error ${code}, got ${err.message}`);
-  }
-  throw new Error(`expected error ${code}, but nothing was thrown`);
+// Seeded random data
+let seed = 42; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+const NOW = catalog.NOW, cats = ['food', 'travel', 'tech'];
+const rand = [];
+for (let i = 0; i < 600; i++) rand.push({ id: Math.floor(rnd() * 400),
+  title: 'Item ' + Math.floor(rnd() * 50) + (rnd() < 0.3 ? ' River' : ''),
+  category: cats[Math.floor(rnd() * 3)], tags: [cats[Math.floor(rnd() * 3)], 'river'],
+  likes: Math.floor(rnd() * 300), comments: Math.floor(rnd() * 50),
+  updatedAt: NOW - Math.floor(rnd() * 300) * 3600000,
+  cover: 'https://example.invalid/' + i + '.jpg', liked: rnd() < 0.2,
+  description: 'heavy'.repeat(100), rawPayload: { blob: 'y'.repeat(300) } });
+const snapshot = JSON.stringify(rand);
+for (const opts of [{ now: NOW }, { now: NOW, sort: 'new' }, { now: NOW, sort: 'likes' },
+    { now: NOW, category: 'food' }, { now: NOW, query: ' river ' }, { now: NOW, query: 'ITEM 7' },
+    { now: NOW, category: 'tech', query: 'river', sort: 'likes' }, { now: NOW, query: 'no-such-thing' }]) {
+  check('buildFeed matches oracle ' + JSON.stringify(opts),
+    eq(feed.buildFeed(rand, opts), oracle(rand, opts)));
 }
-const fresh = () => booking.createStore(seats);
-const req = (over) => ({
-  seatId: 'A1', userId: 'u1', start: T(10), end: T(12),
-  clientRequestId: 'r1', isMember: false, ...(over || {}),
-});
-
-check('adjacent slots do not overlap (half-open)', () => {
-  eq(schedule.overlaps(T(10), T(12), T(12), T(13)), false, 'adjacent');
-  eq(schedule.overlaps(T(10), T(12), T(11), T(13)), true, 'real overlap');
-  eq(schedule.overlaps(T(10), T(12), T(8), T(10)), false, 'adjacent before');
-});
-check('back-to-back bookings on one seat both succeed', () => {
-  const s = fresh();
-  booking.reserve(s, req(), NOW);
-  const b = booking.reserve(s, req({ userId: 'u2', start: T(12), end: T(13), clientRequestId: 'r2' }), NOW);
-  eq(b.status, 'confirmed');
-});
-check('overlapping seat booking is rejected atomically', () => {
-  const s = fresh();
-  booking.reserve(s, req(), NOW);
-  throwsCode(() => booking.reserve(s, req({ userId: 'u2', start: T(11), clientRequestId: 'r2' }), NOW), 'SEAT_TAKEN');
-  eq(booking.listBookings(s).length, 1, 'booking count');
-});
-check('same user cannot hold overlapping bookings on different seats', () => {
-  const s = fresh();
-  booking.reserve(s, req(), NOW);
-  throwsCode(() => booking.reserve(s, req({ seatId: 'A2', start: T(11), end: T(13), clientRequestId: 'r2' }), NOW), 'USER_OVERLAP');
-});
-check('same user adjacent bookings on different seats are fine', () => {
-  const s = fresh();
-  booking.reserve(s, req(), NOW);
-  booking.reserve(s, req({ seatId: 'A2', start: T(12), end: T(13), clientRequestId: 'r2' }), NOW);
-  eq(booking.listBookings(s, 'u1').length, 2);
-});
-check('slot in the past is rejected', () => {
-  throwsCode(() => booking.reserve(fresh(), req({ start: T(-2), end: T(-1) }), NOW), 'SLOT_IN_PAST');
-});
-check('slot more than 7 days ahead is rejected', () => {
-  const start = NOW + 8 * 24 * HOUR;
-  throwsCode(() => booking.reserve(fresh(), req({ start, end: start + HOUR }), NOW), 'SLOT_TOO_FAR');
-});
-check('slot longer than 4 hours is rejected', () => {
-  throwsCode(() => booking.reserve(fresh(), req({ end: T(15) }), NOW), 'SLOT_TOO_LONG');
-});
-check('non-aligned slot is rejected', () => {
-  throwsCode(() => booking.reserve(fresh(), req({ start: T(10, 15) }), NOW), 'INVALID_SLOT');
-});
-check('end not after start is rejected', () => {
-  throwsCode(() => booking.reserve(fresh(), req({ end: T(10) }), NOW), 'INVALID_SLOT');
-});
-check('unknown seat and blank user are rejected', () => {
-  throwsCode(() => booking.reserve(fresh(), req({ seatId: 'ZZ' }), NOW), 'SEAT_NOT_FOUND');
-  throwsCode(() => booking.reserve(fresh(), req({ userId: '  ' }), NOW), 'INVALID_USER');
-});
-check('missing clientRequestId is rejected', () => {
-  throwsCode(() => booking.reserve(fresh(), req({ clientRequestId: '' }), NOW), 'MISSING_REQUEST_ID');
-});
-check('price prorates per half hour, rounding half up', () => {
-  // B1 is 801 cents/hour: 30 min -> round(400.5) = 401; 90 min -> round(1201.5) = 1202.
-  eq(schedule.priceCents(T(10), T(10, 30), 801, false), 401, 'half hour');
-  eq(schedule.priceCents(T(10), T(11, 30), 801, false), 1202, 'ninety minutes');
-  eq(schedule.priceCents(T(10), T(12), 600, false), 1200, 'two hours');
-});
-check('member price is 20% off, rounding half up', () => {
-  eq(schedule.priceCents(T(10), T(10, 30), 801, true), 321, 'member half hour'); // round(401*0.8)=321
-  eq(schedule.priceCents(T(10), T(12), 600, true), 960, 'member two hours');
-});
-check('booking price matches schedule price', () => {
-  const b = booking.reserve(fresh(), req({ seatId: 'B1', end: T(10, 30), isMember: true }), NOW);
-  eq(b.priceCents, 321);
-});
-check('idempotent retry returns original booking, no duplicate', () => {
-  const s = fresh();
-  const first = booking.reserve(s, req(), NOW);
-  const again = booking.reserve(s, req({ seatId: 'A2', start: T(14), end: T(15) }), NOW);
-  eq(again.id, first.id, 'same id');
-  eq(booking.listBookings(s).length, 1, 'count');
-});
-check('cancel >=24h ahead refunds in full and frees the seat', () => {
-  const s = fresh();
-  const b = booking.reserve(s, req({ start: T(30), end: T(32) }), NOW);
-  const r = booking.cancelBooking(s, b.id, 'u1', NOW);
-  eq(r.refundCents, b.priceCents, 'full refund');
-  eq(booking.isSeatAvailable(s, 'A1', T(30), T(32)), true, 'seat freed');
-});
-check('cancel 4-24h ahead refunds half, rounding half up', () => {
-  const s = fresh();
-  const b = booking.reserve(s, req({ seatId: 'B1', start: T(10), end: T(10, 30) }), NOW);
-  eq(b.priceCents, 401);
-  const r = booking.cancelBooking(s, b.id, 'u1', NOW);
-  eq(r.refundCents, 201, 'half of 401 rounds to 201');
-});
-check('cancel under 4h ahead refunds nothing', () => {
-  const s = fresh();
-  const b = booking.reserve(s, req({ start: T(2), end: T(3) }), NOW);
-  eq(booking.cancelBooking(s, b.id, 'u1', NOW).refundCents, 0);
-});
-check('only the owner can cancel; failed cancel changes nothing', () => {
-  const s = fresh();
-  const b = booking.reserve(s, req(), NOW);
-  throwsCode(() => booking.cancelBooking(s, b.id, 'someone-else', NOW), 'NOT_OWNER');
-  eq(booking.listBookings(s)[0].status, 'confirmed');
-});
-check('double cancel is idempotent and refunds once', () => {
-  const s = fresh();
-  const b = booking.reserve(s, req({ start: T(30), end: T(31) }), NOW);
-  const first = booking.cancelBooking(s, b.id, 'u1', NOW);
-  const second = booking.cancelBooking(s, b.id, 'u1', NOW);
-  eq(second.refundCents, first.refundCents);
-  eq(second.promoted, null);
-});
-check('cancel at or after start is refused', () => {
-  const s = fresh();
-  const b = booking.reserve(s, req(), NOW);
-  throwsCode(() => booking.cancelBooking(s, b.id, 'u1', T(10)), 'TOO_LATE_TO_CANCEL');
-});
-check('check-in window is start-15min to start+30min inclusive', () => {
-  const s = fresh();
-  const b = booking.reserve(s, req(), NOW);
-  throwsCode(() => booking.checkIn(s, b.id, 'u1', T(9, 44)), 'TOO_EARLY');
-  eq(booking.checkIn(s, b.id, 'u1', T(9, 45)).status, 'checked_in');
-  eq(booking.checkIn(s, b.id, 'u1', T(10, 5)).status, 'checked_in', 'repeat check-in idempotent');
-});
-check('late check-in marks no-show and frees later overlap', () => {
-  const s = fresh();
-  const b = booking.reserve(s, req(), NOW);
-  throwsCode(() => booking.checkIn(s, b.id, 'u1', T(10, 31)), 'CHECKIN_CLOSED');
-  eq(booking.listBookings(s)[0].status, 'no_show');
-  eq(booking.isSeatAvailable(s, 'A1', T(11), T(12)), true, 'seat released');
-});
-check('cancelled booking cannot check in; stranger cannot check in', () => {
-  const s = fresh();
-  const b = booking.reserve(s, req(), NOW);
-  throwsCode(() => booking.checkIn(s, b.id, 'other', T(10)), 'NOT_OWNER');
-  booking.cancelBooking(s, b.id, 'u1', NOW);
-  throwsCode(() => booking.checkIn(s, b.id, 'u1', T(10)), 'BOOKING_CANCELLED');
-});
-check('waitlist requires a taken seat and dedupes entries', () => {
-  const s = fresh();
-  throwsCode(() => booking.joinWaitlist(s, req({ userId: 'u2', clientRequestId: 'w1' }), NOW), 'SEAT_AVAILABLE');
-  booking.reserve(s, req(), NOW);
-  const w = booking.joinWaitlist(s, req({ userId: 'u2', clientRequestId: 'w1' }), NOW);
-  const dup = booking.joinWaitlist(s, req({ userId: 'u2', clientRequestId: 'w2' }), NOW);
-  eq(dup.id, w.id, 'duplicate waitlist entry');
-});
-check('cancellation promotes first compatible waitlist entry', () => {
-  const s = fresh();
-  const b = booking.reserve(s, req({ start: T(30), end: T(32) }), NOW);
-  // u2 already holds an overlapping booking elsewhere, so u2 is skipped.
-  booking.reserve(s, req({ seatId: 'A2', userId: 'u2', start: T(30), end: T(32), clientRequestId: 'r2' }), NOW);
-  booking.joinWaitlist(s, req({ userId: 'u2', start: T(30), end: T(32), clientRequestId: 'w1' }), NOW);
-  booking.joinWaitlist(s, req({ userId: 'u3', start: T(30), end: T(32), clientRequestId: 'w2', isMember: true }), NOW);
-  const r = booking.cancelBooking(s, b.id, 'u1', NOW);
-  if (!r.promoted) throw new Error('expected a promoted booking');
-  eq(r.promoted.userId, 'u3', 'u2 skipped, u3 promoted');
-  eq(r.promoted.priceCents, 960, 'member price applied on promotion');
-  eq(r.promoted.status, 'confirmed');
-});
-check('listBookings filters by user, sorts, and returns copies', () => {
-  const s = fresh();
-  booking.reserve(s, req({ start: T(14), end: T(15), clientRequestId: 'r2' }), NOW);
-  booking.reserve(s, req({ start: T(10), end: T(11) }), NOW);
-  booking.reserve(s, req({ seatId: 'A2', userId: 'u2', start: T(10), end: T(11), clientRequestId: 'r3' }), NOW);
-  const mine = booking.listBookings(s, 'u1');
-  eq(mine.length, 2);
-  eq(mine[0].start, T(10), 'sorted by start');
-  mine[0].status = 'hacked';
-  eq(booking.listBookings(s, 'u1')[0].status, 'confirmed', 'copy isolation');
-});
-check('page wiring: handlers exist and double tap makes one booking', () => {
-  const wxml = fs.readFileSync(path.join(root, 'pages/booking/booking.wxml'), 'utf8');
-  const handlers = [...wxml.matchAll(/bind(?:tap|input)="(\w+)"/g)].map((m) => m[1]);
+check('input not mutated', JSON.stringify(rand) === snapshot);
+const rows = feed.buildFeed(catalog.items, { now: NOW });
+check('catalog deduped to 2700', rows.length === 2700, 'got ' + rows.length);
+const SLIM = ['category','comments','cover','id','liked','likes','score','title','updatedAt'];
+check('rows are slim view-models', rows.every(r => eq(Object.keys(r).sort(), SLIM)),
+  'keys: ' + Object.keys(rows[0]).sort().join(','));
+check('getWindow clamps', eq(feed.getWindow([1,2,3], -5, 2), [1,2]) &&
+  eq(feed.getWindow([1,2,3], 2, 99), [3]) && eq(feed.getWindow([1,2,3], 9, 2), []));
+const t0 = feed.toggleLike(rows.slice(0, 30), rows[3].id);
+check('toggleLike patch only two fields', eq(Object.keys(t0.patch).sort(),
+  ['list[3].liked', 'list[3].likes']) && t0.list[3].liked === !rows[3].liked &&
+  t0.list[3].likes === rows[3].likes + (t0.list[3].liked ? 1 : -1));
+check('toggleLike does not mutate input', rows[3].liked !== t0.list[3].liked);
+const tMiss = feed.toggleLike(rows.slice(0, 5), 999999);
+check('toggleLike unknown id safe', tMiss.index === -1 && eq(tMiss.patch, {}));
+// Debouncer with fake scheduler
+(function () {
+  let timers = [], calls = [];
+  const sch = { setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+                clearTimeout: id => { timers[id - 1] = null; } };
+  const d = feed.createDebouncer(x => calls.push(x), 150, sch);
+  d('a'); d('ab'); d('abc');
+  const live = timers.filter(Boolean);
+  check('debouncer coalesces to one timer', live.length === 1 && live[0].ms === 150);
+  live.forEach(t => t.fn());
+  check('debouncer trailing call with last args', eq(calls, ['abc']));
+  const d2 = feed.createDebouncer(x => calls.push(x), 150, sch);
+  d2('zz'); d2.cancel();
+  timers.filter(Boolean).forEach(t => t.fn());
+  check('debouncer cancel works', !calls.includes('zz'));
+})();
+// Speed: 20,000 items
+(function () {
+  const big = [];
+  for (let i = 0; i < 20000; i++) big.push({ id: i % 17000, title: 'Story ' + i,
+    category: cats[i % 3], tags: ['river'], likes: i % 500, comments: i % 80,
+    updatedAt: NOW - (i % 240) * 3600000, cover: 'c', liked: false,
+    description: 'heavy'.repeat(50), rawPayload: { blob: 'z'.repeat(200) } });
+  const start = process.hrtime.bigint();
+  const out = feed.buildFeed(big, { now: NOW, query: 'story' });
+  const ms = Number(process.hrtime.bigint() - start) / 1e6;
+  check('buildFeed 20000 items fast (<300ms)', ms < 300 && out.length === 17000,
+    ms.toFixed(1) + 'ms, rows=' + out.length);
+  console.log('INFO buildFeed 20000 items took ' + ms.toFixed(1) + 'ms');
+})();
+// Page simulation with mocked Page/wx, counting setData calls and bytes
+async function pageTests() {
   let pageDef = null;
-  global.Page = (def) => { pageDef = def; };
+  global.Page = def => { pageDef = def; };
   global.wx = {};
-  delete require.cache[require.resolve(path.join(root, 'pages/booking/booking.js'))];
-  require(path.join(root, 'pages/booking/booking.js'));
-  for (const h of handlers) {
-    if (typeof pageDef[h] !== 'function') throw new Error(`missing handler ${h}`);
-  }
-  const page = {
-    ...pageDef,
-    data: JSON.parse(JSON.stringify(pageDef.data)),
-    setData(patch) { Object.assign(this.data, patch); },
+  delete require.cache[require.resolve(path.join(ws, 'pages/feed/feed.js'))];
+  require(path.join(ws, 'pages/feed/feed.js'));
+  const page = Object.assign({}, pageDef);
+  page.data = JSON.parse(JSON.stringify(pageDef.data));
+  let calls = [];
+  page.setData = function (patch) {
+    calls.push({ patch, bytes: Buffer.byteLength(JSON.stringify(patch)) });
+    for (const [k, v] of Object.entries(patch)) {
+      const m = k.match(/^list\[(\d+)\](?:\.(\w+))?$/);
+      if (m) { if (m[2]) this.data.list[+m[1]][m[2]] = v; else this.data.list[+m[1]] = v; }
+      else this.data[k] = v;
+    }
   };
   page.onLoad();
-  const start = Date.now() + 26 * HOUR;
-  const aligned = Math.ceil(start / (30 * MIN)) * 30 * MIN;
-  page.onFormInput({ currentTarget: { dataset: { field: 'start' } }, detail: { value: String(aligned) } });
-  page.onFormInput({ currentTarget: { dataset: { field: 'end' } }, detail: { value: String(aligned + HOUR) } });
-  page.onReserve();
-  page.onReserve();
-  const active = page.data.bookings.filter((b) => b.status === 'confirmed');
-  eq(active.length, 1, 'double tap booking count');
-  if (!page.data.lastBooking) throw new Error('lastBooking not set');
-});
-check('app.json lists the booking page and files exist', () => {
-  const app = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
-  if (!app.pages.includes('pages/booking/booking')) throw new Error('page not registered');
-  for (const ext of ['js', 'wxml', 'wxss', 'json']) {
-    if (!fs.existsSync(path.join(root, `pages/booking/booking.${ext}`))) {
-      throw new Error(`missing booking.${ext}`);
-    }
-  }
-});
-check('performance sanity: 2000 availability checks stay fast', () => {
-  const s = fresh();
-  for (let i = 0; i < 50; i++) {
-    const start = T(10) + i * 3 * HOUR;
-    if (start > NOW + 6 * 24 * HOUR) break;
-    booking.reserve(s, req({ userId: `perf-${i}`, start, end: start + HOUR, clientRequestId: `p${i}` }), NOW);
-  }
-  const t0 = Date.now();
-  for (let i = 0; i < 2000; i++) booking.isSeatAvailable(s, 'A1', T(10), T(11));
-  if (Date.now() - t0 > 2000) throw new Error('availability checks too slow');
-});
-
-console.log(`\n${passed} passed, ${failed} failed (${passed + failed} checks)`);
-process.exit(failed ? 1 : 0);
+  const loadBytes = calls.reduce((s, c) => s + c.bytes, 0);
+  check('page onLoad window = 30 rows', page.data.list.length === 30, 'got ' + page.data.list.length);
+  check('page onLoad total = 2700', page.data.total === 2700, 'got ' + page.data.total);
+  check('page onLoad setData < 20KB', loadBytes < 20000, loadBytes + ' bytes');
+  console.log('INFO onLoad setData bytes=' + loadBytes);
+  // Reach bottom appends next window cheaply
+  calls = []; page.onReachBottom();
+  const rbBytes = calls.reduce((s, c) => s + c.bytes, 0);
+  const ids = page.data.list.map(r => r.id);
+  check('onReachBottom appends to 60 unique rows',
+    page.data.list.length === 60 && new Set(ids).size === 60, 'len=' + page.data.list.length);
+  check('onReachBottom setData < 20KB', rbBytes < 20000, rbBytes + ' bytes');
+  // Like toggle patch
+  calls = [];
+  page.onToggleLike({ currentTarget: { dataset: { id: page.data.list[0].id } } });
+  const likeBytes = calls.reduce((s, c) => s + c.bytes, 0);
+  check('like toggle patch < 200 bytes', calls.length === 1 && likeBytes < 200,
+    calls.length + ' calls, ' + likeBytes + ' bytes');
+  // Debounced search: 5 rapid keystrokes -> 1 update after 150ms
+  calls = [];
+  for (const q of ['r', 'ri', 'riv', 'rive', 'river'])
+    page.onSearchInput({ detail: { value: q } });
+  const immediate = calls.length;
+  await new Promise(r => setTimeout(r, 260));
+  check('search debounced (no immediate setData)', immediate === 0, immediate + ' immediate calls');
+  check('search applied once with final query', calls.length === 1 && page.data.query === 'river' &&
+    page.data.list.length > 0 && page.data.list.length <= 30,
+    calls.length + ' calls, query=' + page.data.query + ', rows=' + page.data.list.length);
+  const searchBytes = calls.reduce((s, c) => s + c.bytes, 0);
+  check('search setData < 20KB', searchBytes < 20000, searchBytes + ' bytes');
+}
+pageTests().then(() => {
+  console.log('RESULT ' + pass + ' passed, ' + fail + ' failed');
+  process.exit(fail ? 1 : 0);
+}).catch(e => { console.error(e); process.exit(2); });

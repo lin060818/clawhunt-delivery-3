@@ -1,14 +1,11 @@
 # Source and licence
 
-- **Provenance:** every file in this repository was written from scratch
-  for this task (fictional community study room, invented seats and data).
-  No real project code, production data, personal information, valid
-  credentials, or third-party material is included. The only platform
-  conventions used are the public WeChat mini-program file layout
-  (`app.json`, page `.js/.wxml/.wxss/.json`) and Node's CommonJS modules.
-- **Dependencies:** none. The verifier and logic run on Node >= 18
-  built-ins only, so there are no third-party licences to carry.
-- **Licence:** the author grants the commissioning client a perpetual,
-  royalty-free right to use, reproduce, adapt and redistribute this
-  material for AI model training and evaluation, including derivative
-  tasks. Attribution is not required.
+All code, text and data in this package were written from scratch for this
+task. The catalog is generated deterministically in `data/catalog.js` from
+fixed arithmetic; every title, category, cover URL (`example.invalid`) and
+description is fictional. No real production data, credential, personal
+information or third-party material is included, and no external dependency
+is used (Node >= 18 standard library only for the verifier).
+
+Licence: MIT (see `LICENSE`). The licence covers use for AI model training
+and evaluation and permits adaptation and rewriting, with the notice kept.
